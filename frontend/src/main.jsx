@@ -370,7 +370,7 @@ function App() {
 
                 {page === 'Recommendations' && <Recommendations data={data} />}
 
-                {page === 'Timetable' && <Timetable timetable={timetable} />}
+                {page === 'Timetable' && <Timetable timetable={timetable} role={role} token={token} setTimetable={setTimetable} />}
 
                 {page === 'Settings' &&
                   <AccountSettings user={user} role={role} onLogout={logout} />
@@ -2175,43 +2175,71 @@ function Recommendations({ data }) {
   </>;
 }
 
-function Timetable({ timetable }) {
+function Timetable({ timetable, role, token, setTimetable }) {
+  const days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  const empty = {course_id:'', day:'Monday', start:'', end:'', room:''};
+  const [form, setForm] = useState(empty);
+  const [courses, setCourses] = useState([]);
+  const [editing, setEditing] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const teacher = role === 'teacher';
+  useEffect(() => {
+    api('/timetable', token).then(setTimetable).catch(e => setError(e.message));
+    if (teacher) api('/courses', token).then(setCourses).catch(e => setError(e.message));
+  }, [token, teacher, setTimetable]);
+  function change(key, value) { setForm(p => ({...p, [key]:value})); }
+  function reset() { setForm(empty); setEditing(null); }
+  async function save(e) {
+    e.preventDefault(); setBusy(true); setError(''); setMessage('');
+    try {
+      await api(editing ? '/timetable/' + editing : '/timetable', token, {
+        method: editing ? 'PATCH' : 'POST', body: JSON.stringify({...form, course_id:Number(form.course_id)})
+      });
+      reset(); setMessage('Timetable published successfully.');
+      setTimetable(await api('/timetable', token));
+    } catch(e) { setError(e.message); } finally { setBusy(false); }
+  }
+  async function remove(id) {
+    if (!window.confirm('Delete this timetable entry?')) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      await api('/timetable/' + id, token, {method:'DELETE'});
+      if (editing === id) reset();
+      setMessage('Timetable entry deleted.');
+      setTimetable(await api('/timetable', token));
+    } catch(e) { setError(e.message); } finally { setBusy(false); }
+  }
   return <>
-    <div className="section-intro">
-      <div>
-        <h2>Class timetable</h2>
-        <p>Your published weekly class schedule.</p>
-      </div>
-      <div className="course-icon big"><CalendarDays size={22} /></div>
-    </div>
-
+    <div className="section-intro"><div><h2>Class timetable</h2><p>Your published weekly class schedule. Times are campus local time (IST).</p></div><div className="course-icon big"><CalendarDays size={22}/></div></div>
+    {error && <div className="login-error" role="alert">{error}</div>}
+    {message && <p role="status">{message}</p>}
+    {teacher && <section className="panel" style={{marginBottom:20}}>
+      <div className="panel-head"><div><h3>{editing ? 'Edit class' : 'Publish class timetable'}</h3><p>Choose a course and schedule. Enrolled students can view it immediately.</p></div></div>
+      <form className="metric-form" onSubmit={save}>
+        <div className="form-two">
+          <label>Course<select required value={form.course_id} onChange={e=>change('course_id',e.target.value)}><option value="">Select course</option>{courses.map(c=><option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}</select></label>
+          <label>Day<select value={form.day} onChange={e=>change('day',e.target.value)}>{days.map(d=><option key={d}>{d}</option>)}</select></label>
+          <label>Start time<input required type="time" value={form.start} onChange={e=>change('start',e.target.value)}/></label>
+          <label>End time<input required type="time" value={form.end} onChange={e=>change('end',e.target.value)}/></label>
+          <label>Classroom<input required maxLength={120} value={form.room} onChange={e=>change('room',e.target.value)}/></label>
+        </div>
+        <button className="btn btn-primary" disabled={busy || !courses.length}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Publish class'}</button>
+        {editing && <button type="button" className="btn btn-light" disabled={busy} onClick={reset}>Cancel editing</button>}
+      </form>
+    </section>}
     <div className="timetable-grid">
-      {timetable.map(d => (
-        <section className="panel day-panel" key={d.day}>
-          <div className="day-title">
-            <b>{d.day}</b>
-            <span>{d.classes.length} classes</span>
+      {timetable.map(d => <section className="panel day-panel" key={d.day}>
+        <div className="day-title"><b>{d.day}</b><span>{d.classes.length} classes</span></div>
+        {d.classes.map(c => <div className="class-block" key={c.id}>
+          <div className="class-time">{c.start}<small>{c.end}</small></div>
+          <div className="class-info"><b>{c.name}</b><small>{c.code}</small><span>{c.room}</span>
+            {teacher && <div style={{display:'flex',gap:8,marginTop:8}}><button className="btn btn-light btn-small" disabled={busy} onClick={()=>{setEditing(c.id);setForm({course_id:String(c.course_id),day:d.day,start:c.start,end:c.end,room:c.room});}}>Edit</button><button className="btn btn-light btn-small" disabled={busy} onClick={()=>remove(c.id)}>Delete</button></div>}
           </div>
-
-          {d.classes.map((c, i) => (
-            <div className="class-block" key={i}>
-              <div className="class-time">
-                {c.start}
-                <small>{c.end}</small>
-              </div>
-              <div className="class-info">
-                <b>{c.name}</b>
-                <small>{c.code}</small>
-                <span>{c.room}</span>
-              </div>
-            </div>
-          ))}
-        </section>
-      ))}
-
-      {!timetable.length &&
-        <div className="empty panel">No timetable has been published yet.</div>
-      }
+        </div>)}
+      </section>)}
+      {!timetable.length && <div className="empty panel">No timetable has been published yet.</div>}
     </div>
   </>;
 }

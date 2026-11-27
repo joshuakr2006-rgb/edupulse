@@ -83,6 +83,16 @@ class Enrollment(db.Model):
     student = db.relationship('User')
     course = db.relationship('Course')
 
+class TimetableEntry(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    course_id = db.Column(db.Integer, db.ForeignKey('course.id'), nullable=False)
+    day = db.Column(db.String(12), nullable=False)
+    start = db.Column(db.String(5), nullable=False)
+    end = db.Column(db.String(5), nullable=False)
+    room = db.Column(db.String(120), nullable=False)
+    course = db.relationship('Course')
+    __table_args__ = (db.UniqueConstraint('course_id', 'day', 'start', 'end'),)
+
 class AttendanceRecord(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     student_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
@@ -756,11 +766,69 @@ def score_submission(submission_id):
         return jsonify({'message':'Score updated','score':row.score,'feedback':row.feedback})
     except (KeyError,ValueError,TypeError): return jsonify({'error':f'Score must be between 0 and {row.assignment.max_score}.'}),400
 
+WEEKDAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+
 @app.get('/api/timetable')
 @auth_required
 def timetable():
-    # No fabricated timetable: return only institution-published schedule records.
-    return jsonify([])
+    q = TimetableEntry.query.join(Course)
+    if g.user.role == 'teacher':
+        q = q.filter(Course.teacher_id == g.user.id)
+    elif g.user.role == 'student':
+        q = q.join(Enrollment, Enrollment.course_id == Course.id).filter(Enrollment.student_id == g.user.id)
+    else:
+        return jsonify({'error': 'Access denied'}), 403
+    rows = q.order_by(TimetableEntry.start, TimetableEntry.id).all()
+    return jsonify([{'day': day, 'classes': [
+        {'id': r.id, 'course_id': r.course_id, 'code': r.course.code,
+         'name': r.course.name, 'start': r.start, 'end': r.end, 'room': r.room}
+        for r in rows if r.day == day]} for day in WEEKDAYS if any(r.day == day for r in rows)])
+
+@app.post('/api/timetable')
+@app.patch('/api/timetable/<int:entry_id>')
+@auth_required
+def save_timetable(entry_id=None):
+    if g.user.role != 'teacher':
+        return jsonify({'error': 'Teacher access required'}), 403
+    row = db.session.get(TimetableEntry, entry_id) if entry_id is not None else None
+    if entry_id is not None and (not row or row.course.teacher_id != g.user.id):
+        return jsonify({'error': 'Timetable entry not found'}), 404
+    d = request.get_json(silent=True) or {}
+    try:
+        course = db.session.get(Course, int(d['course_id']))
+        day = d['day']
+        start = datetime.datetime.strptime(d['start'], '%H:%M').strftime('%H:%M')
+        end = datetime.datetime.strptime(d['end'], '%H:%M').strftime('%H:%M')
+        room = str(d.get('room') or '').strip()
+        if not course or course.teacher_id != g.user.id or day not in WEEKDAYS or start >= end or not room or len(room) > 120:
+            raise ValueError()
+    except (KeyError, TypeError, ValueError):
+        return jsonify({'error': 'Select your course, valid weekday, start/end times and classroom.'}), 400
+    conflicts = TimetableEntry.query.join(Course).filter(
+        Course.teacher_id == g.user.id, TimetableEntry.day == day,
+        TimetableEntry.start < end, TimetableEntry.end > start)
+    if row:
+        conflicts = conflicts.filter(TimetableEntry.id != row.id)
+    if conflicts.first():
+        return jsonify({'error': 'This time overlaps another class in your timetable.'}), 409
+    if row is None:
+        row = TimetableEntry()
+        db.session.add(row)
+    row.course_id, row.day, row.start, row.end, row.room = course.id, day, start, end, room
+    db.session.commit()
+    return jsonify({'id': row.id, 'message': 'Timetable published'}), 201 if entry_id is None else 200
+
+@app.delete('/api/timetable/<int:entry_id>')
+@auth_required
+def delete_timetable(entry_id):
+    if g.user.role != 'teacher':
+        return jsonify({'error': 'Teacher access required'}), 403
+    row = db.session.get(TimetableEntry, entry_id)
+    if not row or row.course.teacher_id != g.user.id:
+        return jsonify({'error': 'Timetable entry not found'}), 404
+    db.session.delete(row)
+    db.session.commit()
+    return jsonify({'message': 'Timetable entry deleted'})
 
 @app.errorhandler(413)
 def upload_too_large(_error):
