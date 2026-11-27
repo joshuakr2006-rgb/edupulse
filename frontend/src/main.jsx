@@ -534,10 +534,10 @@ function Overview({ data, role, setPage }) {
       {teacher ? <>
         <Stat title="Total students" value={stats.students} note="Across your cohort" icon={Users} tone="purple" />
         <Stat title="High risk" value={stats.high_risk} note="Needs timely attention" icon={AlertTriangle} tone="red" trend="Priority" />
-        <Stat title="Average attendance" value={metrics.length ? stats.avg_attendance + '%' : '—'} note="Across student cohort" icon={CalendarDays} tone="blue" />
+        <Stat title="Average attendance" value={stats.avg_attendance != null ? stats.avg_attendance + '%' : '—'} note="Across student cohort" icon={CalendarDays} tone="blue" />
         <Stat title="Open alerts" value={stats.open_alerts} note="Awaiting review" icon={Bell} tone="amber" />
       </> : <>
-        <Stat title="Attendance" value={metrics.length ? stats.attendance + '%' : '—'} note={!metrics.length ? 'Not recorded yet' : stats.attendance >= 75 ? 'Above the 75% target' : 'Below the 75% target'} icon={CalendarDays} tone="purple" trend={metrics.length ? (stats.attendance >= 75 ? 'On track' : 'Attention') : undefined} />
+        <Stat title="Attendance" value={stats.attendance != null ? stats.attendance + '%' : '—'} note={stats.attendance == null ? 'Not recorded yet' : stats.attendance >= 75 ? 'Above the 75% target' : 'Below the 75% target'} icon={CalendarDays} tone="purple" trend={stats.attendance != null ? (stats.attendance >= 75 ? 'On track' : 'Attention') : undefined} />
         <Stat title="Assessment average" value={metrics.length ? stats.assessment_avg + '%' : '—'} note="Across enrolled courses" icon={ClipboardCheck} tone="blue" />
         <Stat title="Assignment average" value={metrics.length ? stats.assignment_avg + '%' : '—'} note="Keep building consistency" icon={BookOpen} tone="green" />
         <Stat title="Enrolled courses" value={stats.courses} note="Current semester" icon={GraduationCap} tone="amber" />
@@ -557,7 +557,7 @@ function Overview({ data, role, setPage }) {
         </div>
 
         <PerformanceChart
-          metrics={teacher ? metrics.filter(m => m.student_id === metrics[0]?.student_id).slice(0, 6) : metrics}
+          metrics={teacher ? metrics : (data.courses || []).map(c => ({course_code:c.code, attendance:c.attendance, assessment_avg:metrics.find(m => m.course_code === c.code)?.assessment_avg ?? null}))}
           teacher={teacher}
           students={data.students}
         />
@@ -579,7 +579,7 @@ function Overview({ data, role, setPage }) {
         </div>
 
         {teacher
-          ? (data.students || []).filter(s => s.risk_level !== 'Low').slice(0, 4).map(s => (
+          ? (data.students || []).filter(s => ['High', 'Moderate'].includes(s.risk_level)).slice(0, 4).map(s => (
               <div className="risk-row" key={s.id}>
                 <div className="avatar avatar-soft">{initials(s.name)}</div>
                 <div className="risk-person">
@@ -620,7 +620,7 @@ function Overview({ data, role, setPage }) {
         </div>
 
         {teacher
-          ? <StudentTable students={(data.students || []).filter(s => s.risk_level !== 'Low').slice(0, 4)} />
+          ? <StudentTable students={(data.students || []).filter(s => ['High', 'Moderate'].includes(s.risk_level)).slice(0, 4)} />
           : <ActivityList activities={data.activities} />
         }
       </section>
@@ -714,10 +714,10 @@ function PerformanceChart({ metrics = [], teacher, students = [] }) {
             <div className="bar-group" key={m.label + i}>
               <div className="bars">
                 <div className="bar-track">
-                  <div className="bar bar-purple" style={{ height: Math.max(4, m.attendance) + '%' }} title={'Attendance ' + m.attendance + '%'} />
+                  <div className="bar bar-purple" style={{ height: (m.attendance ?? 0) + '%' }} title={'Attendance: ' + formatPercent(m.attendance)} />
                 </div>
                 <div className="bar-track">
-                  <div className="bar bar-blue" style={{ height: Math.max(4, m.assessment) + '%' }} title={'Assessment ' + m.assessment + '%'} />
+                  <div className="bar bar-blue" style={{ height: (m.assessment ?? 0) + '%' }} title={'Assessment: ' + formatPercent(m.assessment)} />
                 </div>
               </div>
               <span className="bar-label">{m.label}</span>
@@ -751,7 +751,7 @@ function ActivityList({ activities = [] }) {
 }
 
 function RiskPill({ level }) {
-  if (level === 'Unassessed') return <span className="status-pill">Not assessed</span>;
+  if (!level || level === 'Unassessed') return <span className="status-pill">Not assessed</span>;
   return (
     <span className={'risk-pill ' + (level || 'Low').toLowerCase()}>
       <i />{level || 'Low'} risk
@@ -1013,14 +1013,10 @@ function StudentsPage({ students, search, setSearch, setPage, token, refresh }) 
           <p>Academic indicators and support needs</p>
         </div>
       </div>
-      <StudentTable students={filtered.map(st => ({ ...st,
-          attendance: st.metrics?.length ? avg(st.metrics, 'attendance') : null,
-          assessment_avg: st.metrics?.length ? avg(st.metrics, 'assessment_avg') : null,
-          risk_level: st.metrics?.length ? st.risk_level : 'Unassessed'
-        }))} />
+      <StudentTable students={filtered} />
       <div className="student-cards">
         {filtered.map(s => (
-          <button className="student-card" key={s.id} onClick={() => setPage('Performance analytics')}>
+          <button className="student-card" key={s.id} onClick={() => setPage(teacher ? 'Performance analytics' : 'My learning')}>
             <div className="avatar">{initials(s.name)}</div>
             <b>{s.name}</b>
             <small>{s.student_code}</small>
@@ -1129,8 +1125,8 @@ function AnalyticsPage({ data, role }) {
     </div>
 
     <div className="stat-grid">
-      <Stat title={teacher ? 'Cohort attendance' : 'Average attendance'} value={(teacher ? data?.stats?.avg_attendance : data?.stats?.attendance) + '%'} note="Attendance indicator" icon={CalendarDays} tone="purple" />
-      <Stat title="Assessment average" value={(teacher ? avg(students, 'assessment_avg') : data?.stats?.assessment_avg) + '%'} note="Latest available scores" icon={ClipboardCheck} tone="blue" />
+      <Stat title={teacher ? 'Cohort attendance' : 'Average attendance'} value={formatPercent(teacher ? data?.stats?.avg_attendance : data?.stats?.attendance)} note="Attendance indicator" icon={CalendarDays} tone="purple" />
+      <Stat title="Assessment average" value={formatPercent(teacher ? meanRecorded(students.map(s => s.assessment_avg)) : data?.stats?.assessment_avg)} note="Latest available scores" icon={ClipboardCheck} tone="blue" />
       <Stat title="High risk" value={teacher ? data?.stats?.high_risk : metrics.filter(m => m.risk_level === 'High').length} note="Requires review" icon={AlertTriangle} tone="red" />
       <Stat title="Learning signals" value={metrics.length} note="Course-level records" icon={Activity} tone="green" />
     </div>
@@ -1145,13 +1141,15 @@ function AnalyticsPage({ data, role }) {
 
       {teacher
         ? <div className="distribution">
-            {['High', 'Moderate', 'Low'].map(l => {
+            {['High', 'Moderate', 'Low', 'Unassessed'].map(l => {
               const n = students.filter(s => s.risk_level === l).length;
+              const assessed = students.filter(s => ['High','Moderate','Low'].includes(s.risk_level)).length;
+              const denominator = l === 'Unassessed' ? students.length : assessed;
               return (
                 <div className="dist-row" key={l}>
                   <div className="dist-label"><RiskPill level={l} /><span>{n} students</span></div>
-                  <div className="dist-track"><i className={'dist-' + l.toLowerCase()} style={{ width: (students.length ? n / students.length * 100 : 0) + '%' }} /></div>
-                  <b>{students.length ? Math.round(n / students.length * 100) : 0}%</b>
+                  <div className="dist-track"><i className={'dist-' + l.toLowerCase()} style={{ width: (denominator ? n / denominator * 100 : 0) + '%' }} /></div>
+                  <b>{l === 'Unassessed' ? 'Not classified' : denominator ? `${Math.round(n / denominator * 100)}%` : '—'}</b>
                 </div>
               );
             })}
@@ -1847,9 +1845,7 @@ function Learning({ data }) {
                             <span>
                                 Attendance
                                 <b>
-                                    {m
-                                        ? `${m.attendance}%`
-                                        : 'Not recorded'}
+                                    {formatPercent(course.attendance)}
                                 </b>
                             </span>
 
@@ -2089,9 +2085,9 @@ function Attendance({ data, role, token, refresh }) {
     <div className="attendance-banner">
       <div>
         <span>Average attendance</span>
-        <h2>{metrics.length ? `${data?.stats?.attendance}%` : 'Not recorded'}</h2>
+        <h2>{formatPercent(data?.stats?.attendance)}</h2>
         <p>
-          {!metrics.length ? 'Academic attendance indicators have not been recorded yet.' : data?.stats?.attendance >= 75
+          {data?.stats?.attendance == null ? 'Academic attendance indicators have not been recorded yet.' : data?.stats?.attendance >= 75
             ? 'You are above the 75% target. Keep attending consistently.'
             : 'You are below the 75% target. Prioritize upcoming classes and confirm records with faculty.'}
         </p>
@@ -2102,7 +2098,7 @@ function Attendance({ data, role, token, refresh }) {
         style={{ '--percent': (data?.stats?.attendance || 0) * 3.6 + 'deg' }}
       >
         <div>
-          <b>{metrics.length ? `${data?.stats?.attendance}%` : '—'}</b>
+          <b>{data?.stats?.attendance == null ? '—' : `${data.stats.attendance}%`}</b>
           <small>ATTENDED</small>
         </div>
       </div>
@@ -2117,24 +2113,12 @@ function Attendance({ data, role, token, refresh }) {
       </div>
 
       <div className="attendance-list">
-        {metrics.map(m => (
-          <div className="attendance-line" key={m.id}>
-            <div className="attendance-course">
-              <b>{m.course_name}</b>
-              <small>{m.course_code}</small>
-            </div>
-
-            <div className="attendance-meter">
-              <div className="mini-progress">
-                <i className={m.attendance < 75 ? 'under' : ''} style={{ width: m.attendance + '%' }} />
-              </div>
-            </div>
-
-            <b className={m.attendance < 75 ? 'text-red' : ''}>{m.attendance}%</b>
-
-            <span className={'attendance-target ' + (m.attendance >= 75 ? 'good' : 'bad')}>
-              {m.attendance >= 75 ? 'On target' : 'Below target'}
-            </span>
+        {(data?.courses || []).map(c => (
+          <div className="attendance-line" key={c.id}>
+            <div className="attendance-course"><b>{c.name}</b><small>{c.code} · {c.classes_recorded || 0} recorded classes</small></div>
+            <div className="attendance-meter"><div className="mini-progress"><i className={c.attendance != null && c.attendance < 75 ? 'under' : ''} style={{ width: (c.attendance ?? 0) + '%' }} /></div></div>
+            <b>{formatPercent(c.attendance)}</b>
+            <span className={'attendance-target ' + (c.attendance == null ? '' : c.attendance >= 75 ? 'good' : 'bad')}>{c.attendance == null ? 'Not recorded' : c.attendance >= 75 ? 'On target' : 'Below target'}</span>
           </div>
         ))}
       </div>
@@ -2380,6 +2364,9 @@ function greeting() {
   const h = new Date().getHours();
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
+
+function formatPercent(value) { return value == null ? 'Not recorded' : `${value}%`; }
+function meanRecorded(values) { const valid = values.filter(v => v != null); return valid.length ? Math.round(valid.reduce((a,b) => a+b, 0)/valid.length*10)/10 : null; }
 
 function avg(arr, key) {
   return arr.length
