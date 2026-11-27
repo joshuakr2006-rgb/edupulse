@@ -248,21 +248,181 @@ def me(): return jsonify({'id':g.user.id,'name':g.user.name,'email':g.user.email
 @app.get('/api/dashboard')
 @auth_required
 def dashboard():
-    if g.user.role=='student':
-        metrics=Metric.query.filter_by(student_id=g.user.id).all(); alerts=Alert.query.filter_by(student_id=g.user.id).order_by(Alert.created_at.desc()).all()
-        attendance=round(statistics.mean([m.attendance for m in metrics]),1) if metrics else 0
-        assessment=round(statistics.mean([m.assessment_avg for m in metrics]),1) if metrics else 0
-        assignment=round(statistics.mean([m.assignment_avg for m in metrics]),1) if metrics else 0
-        return jsonify({'stats':{'attendance':attendance,'assessment_avg':assessment,'assignment_avg':assignment,'courses':len(metrics)},'metrics':[metric_json(m) for m in metrics],'alerts':[{'id':a.id,'title':a.title,'message':a.message,'severity':a.severity,'status':a.status,'created_at':a.created_at.isoformat()} for a in alerts], 'activities':activity_data(), 'notices':notice_data()})
-    metrics=Metric.query.all(); students={s.id:s for s in User.query.filter_by(role='student').all()}
-    summaries=[]
-    for s in students.values():
-        sm=[m for m in metrics if m.student_id==s.id]; predictions=[predict(m) for m in sm]
-        level='High' if any(p['risk_level']=='High' for p in predictions) else ('Moderate' if any(p['risk_level']=='Moderate' for p in predictions) else 'Low')
-        summaries.append({'id':s.id,'name':s.name,'student_code':s.student_code,'attendance':round(statistics.mean([m.attendance for m in sm]),1) if sm else 0,'assessment_avg':round(statistics.mean([m.assessment_avg for m in sm]),1) if sm else 0,'assignment_avg':round(statistics.mean([m.assignment_avg for m in sm]),1) if sm else 0,'risk_level':level,'risk_score':max([p['risk_score'] for p in predictions],default=0),'course_count':len(sm)})
-    alerts=Alert.query.order_by(Alert.created_at.desc()).all()
-    return jsonify({'stats':{'students':len(students),'high_risk':sum(1 for s in summaries if s['risk_level']=='High'),'moderate_risk':sum(1 for s in summaries if s['risk_level']=='Moderate'),'avg_attendance':round(statistics.mean([s['attendance'] for s in summaries]),1) if summaries else 0,'open_alerts':sum(1 for a in alerts if a.status!='Resolved')},'students':summaries,'metrics':[metric_json(m) for m in metrics],'alerts':[{'id':a.id,'student_name':a.student.name,'student_code':a.student.student_code,'title':a.title,'message':a.message,'severity':a.severity,'status':a.status,'created_at':a.created_at.isoformat()} for a in alerts],'activities':activity_data(),'notices':notice_data()})
+    if g.user.role == 'student':
+        metrics = Metric.query.filter_by(
+            student_id=g.user.id
+        ).all()
 
+        alerts = Alert.query.filter_by(
+            student_id=g.user.id
+        ).order_by(Alert.created_at.desc()).all()
+
+        enrollments = Enrollment.query.filter_by(
+            student_id=g.user.id
+        ).all()
+
+        enrolled_courses = []
+
+        for enrollment in enrollments:
+            course = db.session.get(
+                Course, enrollment.course_id
+            )
+
+            if course:
+                enrolled_courses.append({
+                    'id': course.id,
+                    'code': course.code,
+                    'name': course.name
+                })
+
+        attendance = round(
+            statistics.mean([m.attendance for m in metrics]), 1
+        ) if metrics else 0
+
+        assessment = round(
+            statistics.mean([m.assessment_avg for m in metrics]), 1
+        ) if metrics else 0
+
+        assignment = round(
+            statistics.mean([m.assignment_avg for m in metrics]), 1
+        ) if metrics else 0
+
+        return jsonify({
+            'stats': {
+                'attendance': attendance,
+                'assessment_avg': assessment,
+                'assignment_avg': assignment,
+                'courses': len(enrolled_courses)
+            },
+            'courses': enrolled_courses,
+            'metrics': [metric_json(m) for m in metrics],
+            'alerts': [
+                {
+                    'id': a.id,
+                    'title': a.title,
+                    'message': a.message,
+                    'severity': a.severity,
+                    'status': a.status,
+                    'created_at': a.created_at.isoformat()
+                }
+                for a in alerts
+            ],
+            'activities': activity_data(),
+            'notices': notice_data()
+        })
+
+    metrics = Metric.query.all()
+
+    students = {
+        s.id: s
+        for s in User.query.filter_by(role='student').all()
+    }
+
+    summaries = []
+
+    for s in students.values():
+        sm = [
+            m for m in metrics
+            if m.student_id == s.id
+        ]
+
+        predictions = [predict(m) for m in sm]
+
+        level = (
+            'High'
+            if any(p['risk_level'] == 'High' for p in predictions)
+            else (
+                'Moderate'
+                if any(
+                    p['risk_level'] == 'Moderate'
+                    for p in predictions
+                )
+                else 'Low'
+            )
+        )
+
+        summaries.append({
+            'id': s.id,
+            'name': s.name,
+            'student_code': s.student_code,
+
+            'attendance': round(
+                statistics.mean([m.attendance for m in sm]), 1
+            ) if sm else 0,
+
+            'assessment_avg': round(
+                statistics.mean([m.assessment_avg for m in sm]), 1
+            ) if sm else 0,
+
+            'assignment_avg': round(
+                statistics.mean([m.assignment_avg for m in sm]), 1
+            ) if sm else 0,
+
+            'risk_level': level,
+
+            'risk_score': max(
+                [p['risk_score'] for p in predictions],
+                default=0
+            ),
+
+            'course_count': Enrollment.query.filter_by(
+                student_id=s.id
+            ).count()
+        })
+
+    alerts = Alert.query.order_by(
+        Alert.created_at.desc()
+    ).all()
+
+    return jsonify({
+        'stats': {
+            'students': len(students),
+
+            'high_risk': sum(
+                1 for s in summaries
+                if s['risk_level'] == 'High'
+            ),
+
+            'moderate_risk': sum(
+                1 for s in summaries
+                if s['risk_level'] == 'Moderate'
+            ),
+
+            'avg_attendance': round(
+                statistics.mean([
+                    s['attendance'] for s in summaries
+                ]), 1
+            ) if summaries else 0,
+
+            'open_alerts': sum(
+                1 for a in alerts
+                if a.status != 'Resolved'
+            )
+        },
+
+        'students': summaries,
+
+        'metrics': [
+            metric_json(m) for m in metrics
+        ],
+
+        'alerts': [
+            {
+                'id': a.id,
+                'student_name': a.student.name,
+                'student_code': a.student.student_code,
+                'title': a.title,
+                'message': a.message,
+                'severity': a.severity,
+                'status': a.status,
+                'created_at': a.created_at.isoformat()
+            }
+            for a in alerts
+        ],
+
+        'activities': activity_data(),
+        'notices': notice_data()
+    })
 def activity_data(): return [{'id':a.id,'title':a.title,'category':a.category,'status':a.status,'due_label':a.due_label,'course_code':a.course_code} for a in Activity.query.order_by(Activity.id).all()]
 def notice_data(): return [{'id':n.id,'title':n.title,'body':n.body,'created_at':n.created_at.isoformat()} for n in Notice.query.order_by(Notice.created_at.desc()).all()]
 
@@ -400,11 +560,13 @@ def add_metric():
 @app.get('/api/courses')
 @auth_required
 def list_courses():
-    rows=Course.query.filter_by(teacher_id=g.user.id).order_by(Course.code).all() if g.user.role=='teacher' else Course.query.order_by(Course.code).all()
-    if g.user.role=='student':
-        ids=[e.course_id for e in Enrollment.query.filter_by(student_id=g.user.id).all()]
-        rows=[c for c in rows if c.id in ids]
-    return jsonify([{'id':c.id,'code':c.code,'name':c.name} for c in rows])
+    if g.user.role == 'teacher':
+        rows = Course.query.filter_by(teacher_id=g.user.id).order_by(Course.code).all()
+    elif g.user.role == 'student':
+        rows = Course.query.join(Enrollment, Enrollment.course_id == Course.id).filter(Enrollment.student_id == g.user.id).order_by(Course.code).all()
+    else:
+        return jsonify({'error': 'Access denied'}), 403
+    return jsonify([{'id': c.id, 'code': c.code, 'name': c.name} for c in rows])
 
 @app.get('/api/courses/<int:course_id>/students')
 @auth_required
@@ -691,5 +853,10 @@ def timetable():
 def upload_too_large(_error):
     return jsonify({'error': f'Total upload exceeds {MAX_TOTAL_BYTES // (1024*1024)} MB.'}), 413
 
-with app.app_context(): seed()
-if __name__=='__main__': app.run(host='0.0.0.0',port=int(os.getenv('PORT',5000)),debug=False)
+
+with app.app_context():
+    seed()
+
+
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=int(os.getenv('PORT', 5000)), debug=False)

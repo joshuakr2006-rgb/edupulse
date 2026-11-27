@@ -73,7 +73,7 @@ function App() {
     } catch (e) {
       setError(
         e.status === 401
-          ? 'Your session token was rejected by the server. Please check JWT_SECRET on Render and redeploy the backend.'
+          ? 'Your session has expired or is invalid. Please sign in again.'
           : e.message
       );
 
@@ -265,7 +265,7 @@ function App() {
 
           <div className="top-actions">
             <div className="top-date">
-              <CalendarDays size={15} /> Friday, 23 Oct 2026
+              <CalendarDays size={15} /> {new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })}
             </div>
 
             <button
@@ -534,12 +534,12 @@ function Overview({ data, role, setPage }) {
       {teacher ? <>
         <Stat title="Total students" value={stats.students} note="Across your cohort" icon={Users} tone="purple" />
         <Stat title="High risk" value={stats.high_risk} note="Needs timely attention" icon={AlertTriangle} tone="red" trend="Priority" />
-        <Stat title="Average attendance" value={stats.avg_attendance + '%'} note="Across student cohort" icon={CalendarDays} tone="blue" />
+        <Stat title="Average attendance" value={metrics.length ? stats.avg_attendance + '%' : '—'} note="Across student cohort" icon={CalendarDays} tone="blue" />
         <Stat title="Open alerts" value={stats.open_alerts} note="Awaiting review" icon={Bell} tone="amber" />
       </> : <>
-        <Stat title="Attendance" value={stats.attendance + '%'} note={stats.attendance >= 75 ? 'Above the 75% target' : 'Below the 75% target'} icon={CalendarDays} tone="purple" trend={stats.attendance >= 75 ? 'On track' : 'Attention'} />
-        <Stat title="Assessment average" value={stats.assessment_avg + '%'} note="Across enrolled courses" icon={ClipboardCheck} tone="blue" />
-        <Stat title="Assignment average" value={stats.assignment_avg + '%'} note="Keep building consistency" icon={BookOpen} tone="green" />
+        <Stat title="Attendance" value={metrics.length ? stats.attendance + '%' : '—'} note={!metrics.length ? 'Not recorded yet' : stats.attendance >= 75 ? 'Above the 75% target' : 'Below the 75% target'} icon={CalendarDays} tone="purple" trend={metrics.length ? (stats.attendance >= 75 ? 'On track' : 'Attention') : undefined} />
+        <Stat title="Assessment average" value={metrics.length ? stats.assessment_avg + '%' : '—'} note="Across enrolled courses" icon={ClipboardCheck} tone="blue" />
+        <Stat title="Assignment average" value={metrics.length ? stats.assignment_avg + '%' : '—'} note="Keep building consistency" icon={BookOpen} tone="green" />
         <Stat title="Enrolled courses" value={stats.courses} note="Current semester" icon={GraduationCap} tone="amber" />
       </>}
     </div>
@@ -551,7 +551,7 @@ function Overview({ data, role, setPage }) {
             <h3>{teacher ? 'Cohort performance' : 'My performance'}</h3>
             <p>{teacher ? 'Quick view of attendance across students' : 'Academic indicators across your courses'}</p>
           </div>
-          <button className="text-button" onClick={() => setPage('Performance analytics')}>
+          <button className="text-button" onClick={() => setPage(teacher ? 'Performance analytics' : 'My learning')}>
             View analytics <ChevronRight size={15} />
           </button>
         </div>
@@ -751,6 +751,7 @@ function ActivityList({ activities = [] }) {
 }
 
 function RiskPill({ level }) {
+  if (level === 'Unassessed') return <span className="status-pill">Not assessed</span>;
   return (
     <span className={'risk-pill ' + (level || 'Low').toLowerCase()}>
       <i />{level || 'Low'} risk
@@ -784,11 +785,11 @@ function StudentTable({ students = [] }) {
               </td>
               <td>
                 <div className="progress-cell">
-                  <span>{s.attendance}%</span>
-                  <div className="mini-progress"><i style={{ width: s.attendance + '%' }} /></div>
+                  <span>{s.attendance == null ? 'Not recorded' : `${s.attendance}%`}</span>
+                  <div className="mini-progress"><i style={{ width: (s.attendance ?? 0) + '%' }} /></div>
                 </div>
               </td>
-              <td>{s.assessment_avg}%</td>
+              <td>{s.assessment_avg == null ? 'Not recorded' : `${s.assessment_avg}%`}</td>
               <td><RiskPill level={s.risk_level} /></td>
             </tr>
           ))}
@@ -804,10 +805,12 @@ function StudentsPage({ students, search, setSearch, setPage, token, refresh }) 
     name: '', email: '', student_code: '', password: '', section: ''
   });
   const [courseId, setCourseId] = useState('');
+  const [allocation, setAllocation] = useState({ student_id: '', course_id: '' });
+  const [allocating, setAllocating] = useState(false);
   const [courses, setCourses] = useState([]);
   const [metricForm, setMetricForm] = useState({
-    student_id: '', course_id: '', attendance: 80,
-    assignment_avg: 0, assessment_avg: 0, engagement: 50
+    student_id: '', course_id: '', attendance: '',
+    assignment_avg: '', assessment_avg: '', engagement: ''
   });
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -850,34 +853,44 @@ function StudentsPage({ students, search, setSearch, setPage, token, refresh }) 
     }
   }
 
+  async function assignExisting(e) {
+    e.preventDefault();
+    setError(''); setMessage(''); setAllocating(true);
+    try {
+      await api('/courses/assign', token, {
+        method: 'POST',
+        body: JSON.stringify({ student_id: Number(allocation.student_id), course_id: Number(allocation.course_id) })
+      });
+      setMessage('Course assigned successfully.');
+      await refresh();
+    } catch (e) { setError(e.message); }
+    finally { setAllocating(false); }
+  }
+
   async function addStudent(e) {
     e.preventDefault();
-    setError('');
-    setMessage('');
-
+    setError(''); setMessage('');
     try {
       const student = await api('/students', token, {
-        method: 'POST',
-        body: JSON.stringify(form)
+        method: 'POST', body: JSON.stringify(form)
       });
-
-      if (courseId) {
-        await api('/courses/assign', token, {
-          method: 'POST',
-          body: JSON.stringify({
-            student_id: student.id,
-            course_id: Number(courseId)
-          })
-        });
-      }
-
       setForm({ name: '', email: '', student_code: '', password: '', section: '' });
       setCourseId('');
-      setMessage('Student account created. Ask the student to sign in using the credentials provided securely.');
+      if (courseId) {
+        setAllocation({ student_id: String(student.id), course_id: courseId });
+        try {
+          await api('/courses/assign', token, {
+            method: 'POST', body: JSON.stringify({ student_id: student.id, course_id: Number(courseId) })
+          });
+          setMessage('Student account created and course assigned.');
+        } catch (e) {
+          setError('Account created, but course assignment failed: ' + e.message + '. Retry using Assign course below.');
+        }
+      } else {
+        setMessage('Student account created. Share credentials securely.');
+      }
       await refresh();
-    } catch (e) {
-      setError(e.message);
-    }
+    } catch (e) { setError(e.message); }
   }
 
   return <>
@@ -924,6 +937,23 @@ function StudentsPage({ students, search, setSearch, setPage, token, refresh }) 
           </label>
         </div>
         <button className="btn btn-primary" type="submit">Create student</button>
+      </form>
+    </section>
+
+    <section className="panel">
+      <div className="panel-head"><div><h3>Assign course to existing student</h3><p>Enroll a student without entering academic marks.</p></div></div>
+      <form className="metric-form" onSubmit={assignExisting}>
+        <div className="form-two">
+          <label>Student<select required value={allocation.student_id} onChange={e => setAllocation(p => ({...p, student_id: e.target.value}))}>
+            <option value="">Select student</option>
+            {students.map(st => <option key={st.id} value={st.id}>{st.name} — {st.student_code}</option>)}
+          </select></label>
+          <label>Course<select required value={allocation.course_id} onChange={e => setAllocation(p => ({...p, course_id: e.target.value}))}>
+            <option value="">Select course</option>
+            {courses.map(c => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}
+          </select></label>
+        </div>
+        <button className="btn btn-primary" type="submit" disabled={allocating || !students.length || !courses.length}>{allocating ? 'Assigning…' : 'Assign course'}</button>
       </form>
     </section>
 
@@ -983,14 +1013,18 @@ function StudentsPage({ students, search, setSearch, setPage, token, refresh }) 
           <p>Academic indicators and support needs</p>
         </div>
       </div>
-      <StudentTable students={filtered} />
+      <StudentTable students={filtered.map(st => ({ ...st,
+          attendance: st.metrics?.length ? avg(st.metrics, 'attendance') : null,
+          assessment_avg: st.metrics?.length ? avg(st.metrics, 'assessment_avg') : null,
+          risk_level: st.metrics?.length ? st.risk_level : 'Unassessed'
+        }))} />
       <div className="student-cards">
         {filtered.map(s => (
           <button className="student-card" key={s.id} onClick={() => setPage('Performance analytics')}>
             <div className="avatar">{initials(s.name)}</div>
             <b>{s.name}</b>
             <small>{s.student_code}</small>
-            <RiskPill level={s.risk_level} />
+            <RiskPill level={s.metrics?.length ? s.risk_level : 'Unassessed'} />
             <ChevronRight size={16} />
           </button>
         ))}
@@ -1528,7 +1562,7 @@ function Assessments({ data, role, token }) {
               style={fieldStyle}
               type="datetime-local"
               required
-              min={new Date(Date.now() + 60000).toISOString().slice(0, 16)}
+              min={localDateTime(new Date(Date.now() + 60000))}
               value={form.deadline}
               onChange={e => setForm(p => ({ ...p, deadline: e.target.value }))}
             />
@@ -1755,45 +1789,105 @@ function Assessments({ data, role, token }) {
 }
 
 function Learning({ data }) {
-  return <>
-    <div className="section-intro">
-      <div>
-        <h2>My learning</h2>
-        <p>Your enrolled courses, current performance, and suggested next steps.</p>
-      </div>
-      <div className="course-icon big"><BookOpen size={22} /></div>
-    </div>
+    const courses = data?.courses || [];
+    const metrics = data?.metrics || [];
 
-    <div className="course-grid">
-      {(data?.metrics || []).map(m => (
-        <div className="course-card" key={m.id}>
-          <div className="course-card-top">
-            <div className="course-icon"><BookOpen size={18} /></div>
-            <RiskPill level={m.risk_level} />
-          </div>
+    return <>
+        <div className="section-intro">
+            <div>
+                <h2>My learning</h2>
+                <p>
+                    Your enrolled courses, current performance,
+                    and suggested next steps.
+                </p>
+            </div>
 
-          <small>{m.course_code}</small>
-          <h3>{m.course_name}</h3>
-
-          <div className="course-stats">
-            <span>Attendance <b>{m.attendance}%</b></span>
-            <span>Assessment <b>{m.assessment_avg}%</b></span>
-          </div>
-
-          <div className="mini-progress"><i style={{ width: m.assessment_avg + '%' }} /></div>
-          <p>{m.recommendation}</p>
+            <div className="course-icon big">
+                <BookOpen size={22} />
+            </div>
         </div>
-      ))}
-    </div>
-  </>;
-}
 
+        {courses.length === 0 && (
+            <section className="panel">
+                <p>
+                    No courses have been assigned yet.
+                    Please contact your faculty.
+                </p>
+            </section>
+        )}
+
+        <div className="course-grid">
+            {courses.map(course => {
+                const m = metrics.find(
+                    item => item.course_code === course.code
+                );
+
+                return (
+                    <div
+                        className="course-card"
+                        key={course.id}
+                    >
+                        <div className="course-card-top">
+                            <div className="course-icon">
+                                <BookOpen size={18} />
+                            </div>
+
+                            {m ? (
+                                <RiskPill level={m.risk_level} />
+                            ) : (
+                                <span>Enrolled</span>
+                            )}
+                        </div>
+
+                        <small>{course.code}</small>
+
+                        <h3>{course.name}</h3>
+
+                        <div className="course-stats">
+                            <span>
+                                Attendance
+                                <b>
+                                    {m
+                                        ? `${m.attendance}%`
+                                        : 'Not recorded'}
+                                </b>
+                            </span>
+
+                            <span>
+                                Assessment
+                                <b>
+                                    {m
+                                        ? `${m.assessment_avg}%`
+                                        : 'Not recorded'}
+                                </b>
+                            </span>
+                        </div>
+
+                        {m && (
+                            <div className="mini-progress">
+                                <i style={{
+                                    width: m.assessment_avg + '%'
+                                }} />
+                            </div>
+                        )}
+
+                        <p>
+                            {m
+                                ? m.recommendation
+                                : 'Academic indicators have not been recorded yet.'}
+                        </p>
+                    </div>
+                );
+            })}
+        </div>
+    </>;
+}
 function Attendance({ data, role, token, refresh }) {
   const [courses, setCourses] = useState([]);
   const [roster, setRoster] = useState([]);
   const [records, setRecords] = useState([]);
   const [courseId, setCourseId] = useState('');
-  const [classDate, setClassDate] = useState(new Date().toISOString().slice(0, 10));
+  const [classDate, setClassDate] = useState(localDateTime(new Date()).slice(0, 10));
   const [statuses, setStatuses] = useState({});
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -1874,6 +1968,7 @@ function Attendance({ data, role, token, refresh }) {
 
       setNotice(`Attendance saved for ${roster.length} students.`);
       await loadTeacherAttendance();
+      await refresh();
     } catch (e) {
       setError(e.message);
     }
@@ -1994,9 +2089,9 @@ function Attendance({ data, role, token, refresh }) {
     <div className="attendance-banner">
       <div>
         <span>Average attendance</span>
-        <h2>{data?.stats?.attendance}%</h2>
+        <h2>{metrics.length ? `${data?.stats?.attendance}%` : 'Not recorded'}</h2>
         <p>
-          {data?.stats?.attendance >= 75
+          {!metrics.length ? 'Academic attendance indicators have not been recorded yet.' : data?.stats?.attendance >= 75
             ? 'You are above the 75% target. Keep attending consistently.'
             : 'You are below the 75% target. Prioritize upcoming classes and confirm records with faculty.'}
         </p>
@@ -2007,7 +2102,7 @@ function Attendance({ data, role, token, refresh }) {
         style={{ '--percent': (data?.stats?.attendance || 0) * 3.6 + 'deg' }}
       >
         <div>
-          <b>{data?.stats?.attendance}%</b>
+          <b>{metrics.length ? `${data?.stats?.attendance}%` : '—'}</b>
           <small>ATTENDED</small>
         </div>
       </div>
@@ -2275,6 +2370,10 @@ function AddMetric({ students, token, close, done }) {
 
 function initials(name = '') {
   return name.split(' ').map(x => x[0]).slice(0, 2).join('').toUpperCase();
+}
+
+function localDateTime(date) {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
 function greeting() {
