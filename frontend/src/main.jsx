@@ -539,7 +539,7 @@ function Overview({ data, role, setPage }) {
       </> : <>
         <Stat title="Attendance" value={stats.attendance != null ? stats.attendance + '%' : '—'} note={stats.attendance == null ? 'Not recorded yet' : stats.attendance >= 75 ? 'Above the 75% target' : 'Below the 75% target'} icon={CalendarDays} tone="purple" trend={stats.attendance != null ? (stats.attendance >= 75 ? 'On track' : 'Attention') : undefined} />
         <Stat title="Assessment average" value={metrics.length ? stats.assessment_avg + '%' : '—'} note="Across enrolled courses" icon={ClipboardCheck} tone="blue" />
-        <Stat title="Assignment average" value={metrics.length ? stats.assignment_avg + '%' : '—'} note="Keep building consistency" icon={BookOpen} tone="green" />
+        <Stat title="Assignment average" value={stats.assignment_avg == null ? '—' : stats.assignment_avg + '%'} note="Keep building consistency" icon={BookOpen} tone="green" />
         <Stat title="Enrolled courses" value={stats.courses} note="Current semester" icon={GraduationCap} tone="amber" />
       </>}
     </div>
@@ -1858,6 +1858,8 @@ function Learning({ data }) {
                                 </b>
                             </span>
                         </div>
+
+                        <p>Assignment average: <b>{formatPercent(course.assignment_avg)}</b></p>
 
                         {m && (
                             <div className="mini-progress">

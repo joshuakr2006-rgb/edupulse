@@ -250,6 +250,15 @@ def mean_recorded(values):
     return round(statistics.mean(values), 1) if values else None
 
 
+def graded_assignment_average(student_id, course_id):
+    rows = (db.session.query(Submission.score, Assignment.max_score)
+            .join(Assignment, Submission.assignment_id == Assignment.id)
+            .filter(Submission.student_id == student_id,
+                    Assignment.course_id == course_id,
+                    Submission.score.isnot(None), Assignment.max_score > 0).all())
+    return mean_recorded(100 * score / maximum for score, maximum in rows)
+
+
 def student_snapshot(student_id, teacher_id=None):
     query = Course.query.join(Enrollment, Enrollment.course_id == Course.id).filter(Enrollment.student_id == student_id)
     if teacher_id is not None:
@@ -264,17 +273,18 @@ def student_snapshot(student_id, teacher_id=None):
         records = AttendanceRecord.query.filter_by(student_id=student_id, course_id=course.id).all()
         present = sum(r.status in ('present', 'late') for r in records)
         attendance = round(100 * present / len(records), 1) if records else (m.attendance if m else None)
+        graded = graded_assignment_average(student_id, course.id)
+        assignment_avg = graded if graded is not None else (m.assignment_avg if m else None)
         output.append({'id': course.id, 'code': course.code, 'name': course.name,
-                       'attendance': attendance, 'classes_recorded': len(records), 'classes_attended': present})
+                       'attendance': attendance, 'assignment_avg': assignment_avg,
+                       'classes_recorded': len(records), 'classes_attended': present})
         if m:
-            # Use actual attendance for predictions without inventing other inputs.
+            from types import SimpleNamespace
             payload = metric_json(m)
-            if records:
-                from types import SimpleNamespace
-                values = SimpleNamespace(attendance=attendance, assignment_avg=m.assignment_avg,
-                                         assessment_avg=m.assessment_avg, engagement=m.engagement)
-                payload.update(predict(values))
-                payload['attendance'] = attendance
+            values = SimpleNamespace(attendance=attendance, assignment_avg=assignment_avg,
+                                     assessment_avg=m.assessment_avg, engagement=m.engagement)
+            payload.update(predict(values))
+            payload.update(attendance=attendance, assignment_avg=assignment_avg)
             metrics.append(payload)
     return output, metrics
 
@@ -283,7 +293,7 @@ def snapshot_stats(courses, metrics):
     levels = [m['risk_level'] for m in metrics]
     return {'attendance': mean_recorded(c['attendance'] for c in courses),
             'assessment_avg': mean_recorded(m['assessment_avg'] for m in metrics),
-            'assignment_avg': mean_recorded(m['assignment_avg'] for m in metrics),
+            'assignment_avg': mean_recorded(c['assignment_avg'] for c in courses),
             'risk_level': 'High' if 'High' in levels else ('Moderate' if 'Moderate' in levels else ('Low' if levels else 'Unassessed')),
             'risk_score': max((m['risk_score'] for m in metrics), default=None),
             'course_count': len(courses)}
@@ -428,6 +438,9 @@ def add_metric():
         records = AttendanceRecord.query.filter_by(student_id=student_id, course_id=course.id).all()
         if records:
             m.attendance = round(100 * sum(r.status in ('present', 'late') for r in records) / len(records), 1)
+        graded = graded_assignment_average(student_id, course.id)
+        if graded is not None:
+            m.assignment_avg = graded
         db.session.add(m)
         db.session.flush()
 
